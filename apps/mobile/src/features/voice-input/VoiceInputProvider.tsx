@@ -22,12 +22,12 @@ import {
 import { AppState, Platform } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
 
-import { getLocalVoiceTranscriber } from "../../native/voiceTranscription";
 import { getNativeShowcaseScene } from "../showcase/nativeShowcaseScene";
 import {
   VOICE_RECORDING_LIMIT_SECONDS,
   voiceInputBlocksSubmission,
   type VoiceInputState,
+  type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
 import { createLazyVoiceRecorder, type LazyVoiceRecorder } from "./lazyVoiceRecorder";
 import { normalizeVoiceInputDecibels, VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
@@ -97,6 +97,9 @@ function useVoiceInputRuntime() {
     label: null as string | null,
   });
   const [focusedOwners, setFocusedOwners] = useState<ReadonlySet<string>>(new Set());
+  const [isAvailable, setIsAvailable] = useState(false);
+  const transcriberRef = useRef<VoiceTranscriber | null | undefined>(undefined);
+  const needsTranscriber = focusedOwners.size > 0 || state.phase === "error";
   const setOwnerFocused = useCallback((key: string, focused: boolean) => {
     setFocusedOwners((current) => {
       const next = new Set(current);
@@ -130,7 +133,7 @@ function useVoiceInputRuntime() {
     recorderRef.current = recorder;
     sessionRef.current = new VoiceInputSession({
       recorder,
-      getTranscriber: getLocalVoiceTranscriber,
+      getTranscriber: () => transcriberRef.current ?? null,
       requestPermission: async () => {
         const permission = await requestRecordingPermissionsAsync();
         return { granted: permission.granted, canAskAgain: permission.canAskAgain };
@@ -152,14 +155,43 @@ function useVoiceInputRuntime() {
   const recorder = recorderRef.current;
 
   useEffect(() => {
+    let disposed = false;
+    const discover = async () => {
+      if (Platform.OS !== "ios" || !needsTranscriber || transcriberRef.current !== undefined)
+        return;
+      // Importing the iOS adapter registers Apple's native speech module; Home doesn't need it.
+      try {
+        const { getLocalVoiceTranscriber } = await import("../../native/voiceTranscription");
+        if (
+          disposed ||
+          AppState.currentState === "background" ||
+          transcriberRef.current !== undefined
+        )
+          return;
+        transcriberRef.current = getLocalVoiceTranscriber();
+        setIsAvailable(transcriberRef.current !== null);
+      } catch (error) {
+        if (!disposed) console.warn("Could not load iOS dictation.", error);
+      }
+    };
+    void discover();
     const subscription = AppState.addEventListener("change", (nextState) => {
       // iOS reports `inactive` while its permission dialog is open. Only the
       // real background state cancels preparation; recorder status handles
       // calls and route interruptions during capture.
-      if (nextState === "background") controller.appMovedToBackground();
+      if (nextState === "background") {
+        transcriberRef.current = undefined;
+        setIsAvailable(false);
+        controller.appMovedToBackground();
+      } else if (nextState === "active") {
+        void discover();
+      }
     });
-    return () => subscription.remove();
-  }, [controller]);
+    return () => {
+      disposed = true;
+      subscription.remove();
+    };
+  }, [controller, needsTranscriber]);
 
   useEffect(
     () => () => {
@@ -229,7 +261,9 @@ function useVoiceInputRuntime() {
   return {
     // Store screenshots show the dictation button even on simulators, whose
     // on-device transcription is unavailable.
-    isAvailable: getLocalVoiceTranscriber() !== null || getNativeShowcaseScene() !== null,
+    isAvailable:
+      isAvailable ||
+      (process.env.EXPO_PUBLIC_SHOWCASE === "1" && getNativeShowcaseScene() !== null),
     state,
     audioLevels,
     elapsedSeconds,

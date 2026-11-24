@@ -36,44 +36,45 @@ function getNativeErrorCode(error: unknown): string | undefined {
 export function getLocalVoiceTranscriber(): VoiceTranscriber | null {
   const locale = getDeviceLocale();
   if (!AppleTranscription.isAvailable(locale)) return null;
-  return { prepare: (options) => prepareVoiceTranscription(locale, options) };
-}
-
-async function prepareVoiceTranscription(
-  locale: string,
-  { signal }: VoiceTranscriptionOptions,
-): Promise<PreparedVoiceTranscription> {
-  throwIfVoiceTranscriptionAborted(signal);
-  if (!AppleTranscription.isAvailable(locale)) {
-    throw new VoiceTranscriptionError(
-      "unavailable",
-      "Voice transcription requires a supported device with iOS 26 or later.",
-    );
-  }
-
-  try {
-    const supportedLocale = await AppleTranscription.prepare(locale);
-    throwIfVoiceTranscriptionAborted(signal);
-    return {
-      locale: supportedLocale,
-      transcribe: (uri, options) => transcribeVoiceRecording(uri, supportedLocale, options),
-    };
-  } catch (error) {
-    throwIfVoiceTranscriptionAborted(signal);
-    if (getNativeErrorCode(error) === "AppleTranscriptionUnsupportedLocale") {
-      throw new VoiceTranscriptionError(
-        "unsupported-locale",
-        "Voice transcription does not support this device language.",
-        { cause: error },
-      );
-    }
-
-    throw wrapError(
-      "preparation-failed",
-      "Voice transcription could not prepare this language.",
-      error,
-    );
-  }
+  // One transcriber per foreground session. Recheck assets after returning to
+  // the app or after a native failure, not before every recording.
+  let prepared: PreparedVoiceTranscription | undefined;
+  return {
+    async prepare({ signal }) {
+      throwIfVoiceTranscriptionAborted(signal);
+      if (prepared) return prepared;
+      try {
+        const supportedLocale = await AppleTranscription.prepare(locale);
+        throwIfVoiceTranscriptionAborted(signal);
+        prepared = {
+          locale: supportedLocale,
+          async transcribe(uri, options) {
+            try {
+              return await transcribeVoiceRecording(uri, supportedLocale, options);
+            } catch (error) {
+              if (!options.signal.aborted) prepared = undefined;
+              throw error;
+            }
+          },
+        };
+        return prepared;
+      } catch (error) {
+        throwIfVoiceTranscriptionAborted(signal);
+        if (getNativeErrorCode(error) === "AppleTranscriptionUnsupportedLocale") {
+          throw new VoiceTranscriptionError(
+            "unsupported-locale",
+            "Voice transcription does not support this device language.",
+            { cause: error },
+          );
+        }
+        throw wrapError(
+          "preparation-failed",
+          "Voice transcription could not prepare this language.",
+          error,
+        );
+      }
+    },
+  };
 }
 
 async function transcribeVoiceRecording(

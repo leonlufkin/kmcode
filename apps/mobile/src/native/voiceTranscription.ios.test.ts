@@ -74,6 +74,34 @@ describe("getLocalVoiceTranscriber", () => {
     expect(mocks.transcribe).toHaveBeenCalledWith(audio, "sv-SE");
   });
 
+  it("starts a second dictation without repeating Apple’s model preparation", async () => {
+    const options = { signal: new AbortController().signal };
+    const transcriber = getLocalVoiceTranscriber()!;
+    const first = await transcriber.prepare(options);
+    await first.transcribe("file:///first.m4a", options);
+    const next = await transcriber.prepare(options);
+    await expect(next.transcribe("file:///next.m4a", options)).resolves.toBe("Hej världen.");
+    expect(mocks.prepare).toHaveBeenCalledOnce();
+    expect(mocks.transcribe).toHaveBeenCalledTimes(2);
+  });
+
+  it("checks assets again after a failed preparation or native transcription", async () => {
+    const options = { signal: new AbortController().signal };
+    const transcriber = getLocalVoiceTranscriber()!;
+    mocks.prepare.mockRejectedValueOnce(new Error("Download interrupted"));
+    await expect(transcriber.prepare(options)).rejects.toMatchObject({
+      code: "preparation-failed",
+    });
+    const prepared = await transcriber.prepare(options);
+    mocks.transcribe.mockRejectedValueOnce(new Error("Model no longer available"));
+    await expect(prepared.transcribe("file:///voice.m4a", options)).rejects.toMatchObject({
+      code: "transcription-failed",
+    });
+    const recovered = await transcriber.prepare(options);
+    await expect(recovered.transcribe("file:///retry.m4a", options)).resolves.toBe("Hej världen.");
+    expect(mocks.prepare).toHaveBeenCalledTimes(3);
+  });
+
   it("does not start native transcription after cancellation during a file read", async () => {
     const enteredRead = deferred<void>();
     const readResult = deferred<ArrayBuffer>();

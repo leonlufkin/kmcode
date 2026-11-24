@@ -189,11 +189,12 @@ On supported iPhones with iOS 26 or later, use the composer's microphone to reco
 then confirm to transcribe. Text is inserted where your selection was when
 recording started, ready for you to review and edit before sending.
 
-The first use may download Apple's speech model and needs a network connection.
-Later transcription works offline for that language. Recordings can be up to five
-minutes long. Canceling, leaving the screen, or an audio interruption discards the
-recording and preserves your existing draft. While recording, the screen stays
-awake; it can sleep normally once recording stops.
+The first use may need a network connection to download Apple's speech model.
+Wait for **Recording** before speaking; **Preparing** does not capture audio.
+Once the model is installed, dictation works offline for that language.
+Recordings can be up to five minutes long. Canceling or an audio interruption
+discards the recording and preserves your draft. While recording, the screen
+stays awake; it can sleep normally once recording stops.
 
 Transcription runs on your device. T3 Code deletes the temporary audio after
 transcription or cancellation; only the message text is sent when you submit.
